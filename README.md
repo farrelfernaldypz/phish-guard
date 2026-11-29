@@ -39,16 +39,18 @@ Download the PhiUSIIL Phishing URL Dataset from the [UCI Machine Learning Reposi
 
 For another labeled CSV, provide its URL and label column names and explicit raw label mapping.
 
-## Train and evaluate (Cloud-Based MLOps Architecture)
+## Train and evaluate
 
-Untuk menjaga performa dan melindungi sumber daya komputer lokal, proses **pelatihan model (training) dilakukan sepenuhnya di Cloud (Google Colab / Kaggle)**, bukan di komputer lokal.
+PhishGuard v2 uses a URL-based machine learning pipeline built around the following components:
 
-1. Buka [Google Colab](https://colab.research.google.com/) dan unggah notebook `training/PhishGuard_Model_Training_Colab.ipynb`.
-2. Jalankan seluruh sel di Colab untuk mengunduh dataset PhiUSIIL (235k URL), mengekstrak 11 fitur leksikal + pola ancaman lokal Indonesia, dan melatih ensemble `RandomForestClassifier` (100 Decision Trees).
-3. Unduh hasil artefak model dan letakkan di:
-   - `artifacts/model/model_phishing.pkl`
-   - `artifacts/evaluation/metrics.json`
-4. Komputer lokal murni bertindak sebagai **Inference Engine** yang super ringan (<30ms per scan, memory footprint rendah) tanpa beban proses training sama sekali.
+1. **Deterministic URL feature extraction:** 27 features covering lexical characteristics, Shannon entropy, and fuzzy typosquatting patterns.
+2. **URL text representation:** Character N-Gram TF-IDF to capture character-level patterns in URLs.
+3. **Classification model:** `LightGBM` using `LGBMClassifier`.
+4. **Hybrid Defense-in-Depth:** Safe Unshortener, Brand Intelligence, and Institutional Whitelist as additional protection layers.
+
+The dataset is prepared from the raw URL column, as described in the [Dataset](#dataset) section. Training, preprocessing, and evaluation code are maintained in the `training/` directory. Generated model bundles and evaluation outputs belong in the corresponding `artifacts/` directories.
+
+Use the training workflow and artifact format currently defined by the project files. Ensure the trained model bundle required by the backend is available before running the application.
 
 ## Run the app
 
