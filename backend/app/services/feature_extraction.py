@@ -30,14 +30,22 @@ def _load_indicators() -> dict[str, list[str]]:
             "suspicious_keywords": [str(i).casefold() for i in data.get("suspicious_keywords", [])],
             "url_shorteners": [str(i).casefold() for i in data.get("url_shorteners", [])],
             "suspicious_tlds": [str(i).casefold().lstrip(".") for i in data.get("suspicious_tlds", [])],
+            "suspicious_hosting_suffixes": [str(i).casefold().lstrip(".") for i in data.get("suspicious_hosting_suffixes", [])],
             "indonesian_keywords": [str(i).casefold() for i in data.get("indonesian_keywords", [])],
+            "gambling_compounds": [str(i).casefold() for i in data.get("gambling_compounds", [])],
+            "gambling_strong_tokens": [str(i).casefold() for i in data.get("gambling_strong_tokens", [])],
+            "gambling_context_tokens": [str(i).casefold() for i in data.get("gambling_context_tokens", [])],
         }
     except (OSError, json.JSONDecodeError):
         return {
             "suspicious_keywords": [],
             "url_shorteners": [],
             "suspicious_tlds": [],
-            "indonesian_keywords": []
+            "suspicious_hosting_suffixes": [],
+            "indonesian_keywords": [],
+            "gambling_compounds": [],
+            "gambling_strong_tokens": [],
+            "gambling_context_tokens": [],
         }
 
 def calculate_shannon_entropy(text: str) -> float:
@@ -81,8 +89,91 @@ def detect_homograph(hostname: str) -> dict[str, any]:
         "message": "Potential IDN homograph / punycode obfuscation detected." if is_homograph else "Standard ASCII authority."
     }
 
+_GAMBLING_TLDS = {"bet", "casino", "poker"}
+_GAMBLING_CORE_CONTEXT = {
+    "slot", "poker", "parlay", "toto", "zeus", "olympus", "mahjong",
+    "scatter", "rtp", "mpo", "bandar", "jp", "4d",
+}
+_HOST_GAMBLING_SUBSTR_RE = re.compile(
+    r"(?:judol|judi(?!c|th)|gacor|maxwin|togel|sbobet|casino|"
+    r"mixparlay|taruhan|pragmaticplay|pgsoft|spadegaming|dominoqq|idnpoker|pay4d|rtpslot)"
+)
+_HOST_SLOT_PATTERN_RE = re.compile(
+    r"(?:^slot\d+|\d+slot$|"
+    r"(?:situs|link|agen|daftar|login|raja|dewa|hoki|cuan|indo|mpo|vip|pro|mega|bos|gacor|maxwin|zeus|rtp|demo|apk)slot|"
+    r"slot(?:gacor|maxwin|online|indo|vip|resmi|ku|mu|nya|pro|king|mania|terpercaya|demo|apk|\d+))"
+)
+_HOST_LUCKY_NUM_RE = re.compile(
+    r"^(?:hoki|cuan|raja|dewa|sultan|naga|garuda|zeus|olympus|mpo|toto|slot|gacor|judi|togel|"
+    r"bet|macau|mahjong|scatter|jackpot|hokky|jp|indo|bos|king|bola|poker|pkv|agen|bandar|nexus|live)[a-z]{0,12}"
+    r"(?:88|77|99|138|168|188|288|303|365|388|500|777|888|999|4d)$"
+)
+_EDITORIAL_PATH_RE = re.compile(
+    r"/(?:berita|news|read|artikel|article|siaran-pers|press|publikasi|penelitian|journal|kajian|edukasi|hukum|wiki)/"
+)
+_ANTI_GAMBLING_CONTEXT = {
+    "pemberantasan", "berantas", "bahaya", "dampak", "pencegahan", "cegah",
+    "blokir", "pemblokiran", "satgas", "polisi", "polri", "kominfo", "komdigi",
+    "ppatk", "pidana", "kecanduan", "korban", "edukasi", "penelitian", "skripsi", "tesis",
+}
+
+
+def detect_gambling_threat(hostname: str, path: str, query: str, tld: str, indicators: dict[str, list[str]]) -> dict[str, any]:
+    """Detect Indonesian online gambling (judol) patterns in host, path, and query."""
+    host_labels = [p for p in hostname.split(".") if p]
+    host_body = ".".join(host_labels[:-1]) if len(host_labels) > 1 else hostname
+    path_query = f"{path}?{query}".casefold() if query else path.casefold()
+    full_lower = f"{hostname}{path_query}".casefold()
+
+    host_tokens = [t for t in re.split(r"[^a-z0-9]+", host_body) if t]
+    path_tokens = [t for t in re.split(r"[^a-z0-9]+", path_query) if t]
+    all_tokens = set(host_tokens) | set(path_tokens)
+
+    matched: list[str] = []
+    in_host = False
+
+    for kw in indicators.get("gambling_compounds", []):
+        if kw in full_lower:
+            matched.append(kw)
+            if kw in host_body:
+                in_host = True
+
+    strong_set = set(indicators.get("gambling_strong_tokens", []))
+    for tok in host_tokens:
+        if tok in strong_set or _HOST_GAMBLING_SUBSTR_RE.search(tok) or _HOST_SLOT_PATTERN_RE.search(tok) or _HOST_LUCKY_NUM_RE.match(tok):
+            matched.append(tok)
+            in_host = True
+
+    for tok in path_tokens:
+        if tok in strong_set or _HOST_GAMBLING_SUBSTR_RE.search(tok) or _HOST_SLOT_PATTERN_RE.search(tok) or _HOST_LUCKY_NUM_RE.match(tok):
+            matched.append(tok)
+
+    context_set = set(indicators.get("gambling_context_tokens", []))
+    context_hits = [tok for tok in (host_tokens + path_tokens) if tok in context_set]
+    unique_context = list(dict.fromkeys(context_hits))
+    if len(unique_context) >= 2 and any(tok in _GAMBLING_CORE_CONTEXT for tok in unique_context):
+        matched.extend(unique_context)
+        if any(tok in _GAMBLING_CORE_CONTEXT for tok in host_tokens):
+            in_host = True
+
+    if tld in _GAMBLING_TLDS:
+        matched.append(f".{tld}")
+        in_host = True
+
+    dedup_matched = list(dict.fromkeys(matched))
+    is_editorial = bool(_EDITORIAL_PATH_RE.search(path_query) or (all_tokens & _ANTI_GAMBLING_CONTEXT))
+
+    return {
+        "is_gambling_judol": bool(dedup_matched),
+        "gambling_keywords_detected": dedup_matched[:12],
+        "gambling_threat_count": len(dedup_matched),
+        "gambling_in_host": in_host,
+        "gambling_editorial_context": is_editorial and not in_host,
+    }
+
+
 def extract_advanced_heuristics(url: str) -> dict[str, any]:
-    """Computes cutting-edge explainable metrics: Entropy, Homograph, Indonesian Lexicon, and TLD Risk."""
+    """Computes cutting-edge explainable metrics: Entropy, Homograph, Indonesian Lexicon, Gambling Guardrail, and TLD Risk."""
     raw, parsed, hostname, _ = _parse_url(str(url))
     lowered = raw.casefold()
     indicators = _load_indicators()
@@ -93,13 +184,18 @@ def extract_advanced_heuristics(url: str) -> dict[str, any]:
 
     homograph = detect_homograph(hostname)
 
-    # TLD Analysis
+    # TLD & free disposable hosting suffix analysis
     labels = [part for part in hostname.split(".") if part]
     tld = labels[-1] if labels else ""
     is_suspicious_tld = tld in indicators["suspicious_tlds"]
+    is_suspicious_hosting_suffix = any(
+        hostname == s or hostname.endswith("." + s)
+        for s in indicators.get("suspicious_hosting_suffixes", [])
+    )
 
-    # Indonesian threat lexicon matches
+    # Indonesian threat lexicon & gambling/judol matches
     matched_id_keywords = [kw for kw in indicators["indonesian_keywords"] if kw in lowered]
+    gambling_info = detect_gambling_threat(hostname, parsed.path or "", parsed.query or "", tld, indicators)
     typosquat_sim, is_official_brand, has_brand_abuse = compute_brand_fuzzy(hostname, lowered)
 
     return {
@@ -109,8 +205,10 @@ def extract_advanced_heuristics(url: str) -> dict[str, any]:
         "homograph_analysis": homograph,
         "top_level_domain": tld,
         "is_suspicious_tld": is_suspicious_tld,
+        "is_suspicious_hosting_suffix": is_suspicious_hosting_suffix,
         "indonesian_keywords_detected": matched_id_keywords,
         "indonesian_threat_count": len(matched_id_keywords),
+        **gambling_info,
         "typosquat_similarity": typosquat_sim,
         "is_official_brand": bool(is_official_brand),
         "has_brand_abuse": bool(has_brand_abuse),

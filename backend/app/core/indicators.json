@@ -12,17 +12,54 @@
     "bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "ow.ly",
     "buff.ly", "rebrand.ly", "cutt.ly", "shorturl.at", "tiny.cc",
     "lnkd.in", "s.id", "rb.gy", "v.gd", "clck.ru", "rotf.lol",
-    "trib.al", "tny.im"
+    "trib.al", "tny.im", "tr.ee", "short.gy", "t.ly", "bit.do", "qrco.de"
   ],
   "suspicious_tlds": [
     "xyz", "top", "tk", "ml", "ga", "cf", "gq", "work", "click",
     "buzz", "fit", "rest", "cam", "kim", "bar", "icu", "club",
-    "live", "surf", "monster", "cfd"
+    "live", "surf", "monster", "cfd",
+    "sbs", "homes", "skin", "bond", "cyou", "quest", "bet", "casino",
+    "pics", "lol", "autos", "ink"
+  ],
+  "suspicious_hosting_suffixes": [
+    "eu.cc", "us.kg", "edu.kg", "dpdns.org", "ddns.net", "duckdns.org", "gt.tc"
   ],
   "indonesian_keywords": [
     "undian", "bansos", "prakerja", "dana", "dana-kaget", "pulsa",
     "kejutan", "hadiah", "bca", "bri", "bni", "mandiri", "gopay",
     "shopee", "linkaja", "kuota", "subsidi", "blt", "ojk", "kominfo",
     "klikbca", "brimo"
+  ],
+  "gambling_compounds": [
+    "judol", "judionline", "judi-online", "judi_online", "judislot", "judi-slot",
+    "slotgacor", "slot-gacor", "slot_gacor", "gacorslot", "gacor-slot",
+    "slotonline", "slot-online", "slot_online",
+    "slot88", "slot77", "slot777", "slot138", "slot303", "slot365", "slot188", "slot99", "slotvip",
+    "mposlot", "mpo-slot", "hokislot", "dewaslot", "rajaslot", "agenslot", "agen-slot",
+    "situsslot", "situs-slot", "linkslot", "link-slot",
+    "rtpslot", "rtp-slot", "rtp_slot", "bocoranslot", "bocoran-slot",
+    "maxwin", "kakekzeus", "kakek-zeus", "zeus88", "olympus88",
+    "mahjongways", "mahjong-ways", "scatterhitam", "scatter-hitam",
+    "pragmaticplay", "pragmatic-play", "pgsoft", "spadegaming",
+    "joker123", "joker388", "idnpoker", "idnsport", "dominoqq", "pkvgames",
+    "sbobet", "pay4d", "infini88", "nexusengine",
+    "togelonline", "togel-online", "bandartogel", "bandar-togel", "totogel", "bo-togel",
+    "angkajitu", "paitowarna", "livedraw", "keluaran-hk", "keluaran-sdy", "keluaran-sgp",
+    "mpo777", "mpo888", "hoki88", "hoki138", "hoki777", "cuan88", "cuan77",
+    "raja88", "dewa88", "garuda88", "sultan88", "indo88", "toto88", "toto4d",
+    "bet88", "win88", "jp88", "gacor88", "gacor77", "olxtoto", "pedetogel",
+    "dewatogel", "indotogel", "kudatogel", "spaceman88", "sensasional88"
+  ],
+  "gambling_strong_tokens": [
+    "judol", "judi", "gacor", "maxwin", "togel", "sbobet", "casino",
+    "mixparlay", "taruhan", "dominoqq", "idnpoker", "pgsoft",
+    "spadegaming", "rtpslot", "jackpot"
+  ],
+  "gambling_context_tokens": [
+    "slot", "poker", "parlay", "toto", "zeus", "olympus", "mahjong",
+    "scatter", "rtp", "mpo", "hoki", "cuan", "bandar", "depo", "withdraw",
+    "wd", "jp", "4d", "88", "138", "303", "777", "888", "bonus",
+    "alternatif", "resmi", "vip", "indo", "bocoran", "pragmatic", "habanero", "kasino",
+    "demo", "live"
   ]
 }

@@ -25,8 +25,20 @@ class SafeUnshortener:
         except Exception:
             return False
 
+    def _probe_redirect_location(self, client: httpx.Client, url: str) -> tuple[int, str | None]:
+        """Inspect status and Location header using HEAD, falling back to zero-body streamed GET if rejected."""
+        headers = {
+            "User-Agent": "PhishGuard-SafeRedirectAudit/1.0",
+            "Accept": "*/*"
+        }
+        resp = client.head(url, headers=headers)
+        if resp.status_code in (405, 501) or (resp.status_code == 403 and self.is_known_shortener(url)):
+            with client.stream("GET", url, headers=headers) as get_resp:
+                return get_resp.status_code, get_resp.headers.get("Location")
+        return resp.status_code, resp.headers.get("Location")
+
     def resolve(self, initial_url: str) -> dict[str, Any]:
-        """Traces the redirect chain safely using HTTP HEAD without body downloads.
+        """Traces the redirect chain safely without downloading response bodies.
         Returns trace metadata including hops, intermediate URLs, and final destination.
         """
         current_url = initial_url.strip()
@@ -44,21 +56,13 @@ class SafeUnshortener:
                         break
 
                     try:
-                        resp = client.head(
-                            current_url,
-                            headers={
-                                "User-Agent": "PhishGuard-SafeRedirectAudit/1.0",
-                                "Accept": "*/*"
-                            },
-                        )
-                        if 300 <= resp.status_code < 400:
-                            next_url = resp.headers.get("Location")
-                            if next_url:
-                                next_url = urllib.parse.urljoin(current_url, next_url)
-                                if next_url != current_url and next_url not in chain:
-                                    chain.append(next_url)
-                                    current_url = next_url
-                                    continue
+                        status_code, next_url = self._probe_redirect_location(client, current_url)
+                        if 300 <= status_code < 400 and next_url:
+                            next_url = urllib.parse.urljoin(current_url, next_url)
+                            if next_url != current_url and next_url not in chain:
+                                chain.append(next_url)
+                                current_url = next_url
+                                continue
                         break
                     except Exception:
                         # On network timeout, unreachable host, or DNS failure, fail safely

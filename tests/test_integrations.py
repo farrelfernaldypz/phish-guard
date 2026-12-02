@@ -59,6 +59,23 @@ def test_message_formatters_phishing_and_legitimate():
     assert "TERVERIFIKASI AMAN" in format_telegram_alert(mock_safe)
     assert "LINK AMAN" in format_whatsapp_alert(mock_safe)
 
+    mock_judol = {
+        "url": "https://slotgacor88.com/",
+        "resolved_url": "https://slotgacor88.com/",
+        "prediction": 1,
+        "model_score": 0.9993,
+        "brand_intelligence": {"is_impersonating": False, "is_official": False},
+        "advanced_heuristics": {
+            "is_suspicious_tld": False,
+            "is_gambling_judol": True,
+            "gambling_keywords_detected": ["slotgacor", "slotgacor88"],
+            "indonesian_threat_count": 0,
+        },
+        "redirect_trace": {"redirect_occurred": False}
+    }
+    assert "Judi Online (Judol)" in format_telegram_alert(mock_judol)
+    assert "Judi Online (Judol)" in format_whatsapp_alert(mock_judol)
+
 def test_whatsapp_webhook_handshake_and_scan():
     # 1. Verification Handshake
     res_verify = client.get("/api/webhook/whatsapp?hub.mode=subscribe&hub.verify_token=phishguard_verify_token&hub.challenge=test_challenge_123")

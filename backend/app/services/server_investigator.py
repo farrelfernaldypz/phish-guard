@@ -7,6 +7,8 @@ Performs safe, non-rendering network and OSINT profiling:
 - SSL/TLS Certificate Analysis
 """
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import socket
 import ssl
 import ipaddress
@@ -14,6 +16,74 @@ import urllib.parse
 from typing import Any
 import httpx
 from .unshortener import SafeUnshortener
+
+_MULTI_LEVEL_TLDS = {
+    "co.id", "ac.id", "go.id", "or.id", "sch.id", "web.id", "my.id", "biz.id", "net.id", "desa.id", "ponpes.id",
+    "co.uk", "org.uk", "ac.uk", "gov.uk",
+    "com.au", "net.au", "org.au", "edu.au",
+    "co.jp", "ne.jp", "or.jp",
+    "com.sg", "com.my", "com.br", "com.tr", "com.cn",
+}
+_SHARED_HOSTING_ROOTS = {
+    "blogspot.com", "vercel.app", "pages.dev", "workers.dev", "netlify.app",
+    "firebaseapp.com", "web.app", "herokuapp.com", "github.io", "gitlab.io",
+    "wixsite.com", "weebly.com", "square.site", "render.ai", "iceiy.com",
+    "eu.cc", "gt.tc", "us.kg", "edu.kg", "duckdns.org", "ddns.net", "dpdns.org",
+    "wordpress.com", "tumblr.com", "glitch.me", "replit.app", "bolt.host",
+}
+
+
+def _extract_registrable_domain(hostname: str) -> tuple[str | None, bool]:
+    """Return (registrable_domain, is_shared_hosting) for a hostname."""
+    clean = (hostname or "").strip().strip("[]").rstrip(".").lower()
+    if not clean or clean in ("localhost", "localhost.localdomain"):
+        return None, False
+    try:
+        ipaddress.ip_address(clean)
+        return None, False
+    except ValueError:
+        pass
+
+    labels = [p for p in clean.split(".") if p]
+    if len(labels) < 2:
+        return None, False
+
+    if len(labels) >= 3 and ".".join(labels[-2:]) in _MULTI_LEVEL_TLDS:
+        reg_domain = ".".join(labels[-3:])
+    else:
+        reg_domain = ".".join(labels[-2:])
+
+    is_shared = any(
+        clean == root or clean.endswith("." + root)
+        for root in _SHARED_HOSTING_ROOTS
+    ) and (clean != reg_domain or reg_domain in {"eu.cc", "gt.tc", "us.kg", "edu.kg", "duckdns.org", "ddns.net", "dpdns.org"})
+    return reg_domain, is_shared
+
+
+def _format_age_label(age_days: int) -> str:
+    """Format domain age in days into readable Indonesian duration."""
+    if age_days >= 365:
+        years = age_days // 365
+        months = (age_days % 365) // 30
+        return f"{years} Tahun {months} Bulan" if months else f"{years} Tahun"
+    if age_days >= 30:
+        months = age_days // 30
+        days = age_days % 30
+        return f"{months} Bulan {days} Hari" if days else f"{months} Bulan"
+    return f"{age_days} Hari"
+
+
+def _parse_iso_datetime(date_str: str | None) -> datetime | None:
+    if not date_str:
+        return None
+    try:
+        normalized = str(date_str).strip().replace("Z", "+00:00")
+        dt = datetime.fromisoformat(normalized)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
 
 _SYNTHETIC_IP_NETS = (
     ipaddress.ip_network("198.18.0.0/15"),  # RFC 2544 / Fake-IP proxy range
@@ -145,7 +215,32 @@ BRAND_KNOWLEDGE_BASE = [
         "name": "Microsoft / Office 365 / Outlook",
         "category": "Teknologi & Produktivitas",
         "official_domains": ["microsoft.com", "login.microsoftonline.com", "live.com", "office.com"],
-        "keywords": ["microsoft", "office365", "outlook", "onedrive", "msft"]
+        "keywords": ["microsoft", "microsoftonline", "office365", "outlook", "onedrive", "msft"],
+        "query_keywords": ["microsoftonline", "office365"]
+    },
+    {
+        "id": "roblox",
+        "name": "Roblox Corporation",
+        "category": "Gaming & Platform Digital",
+        "official_domains": ["roblox.com"],
+        "keywords": [],
+        "host_keywords": ["roblox"]
+    },
+    {
+        "id": "garena",
+        "name": "Garena / Free Fire",
+        "category": "Gaming & Platform Digital",
+        "official_domains": ["garena.com", "garena.co.id", "ff.garena.com"],
+        "keywords": [],
+        "host_keywords": ["garena"]
+    },
+    {
+        "id": "metamask",
+        "name": "MetaMask Web3 Wallet",
+        "category": "Kripto & Dompet Digital",
+        "official_domains": ["metamask.io"],
+        "keywords": [],
+        "host_keywords": ["metamask"]
     },
     {
         "id": "apple",
@@ -194,6 +289,7 @@ class ServerInvestigator:
         parsed = urllib.parse.urlsplit(url if "://" in url else f"//{url}")
         host = (parsed.hostname or "").lower().rstrip(".")
         path_only = (parsed.path or "").lower()
+        query_only = (parsed.query or "").lower()
         target_text = f"{host}{path_only}"
 
         # Check official domains across all brands before matching keywords
@@ -211,7 +307,10 @@ class ServerInvestigator:
                 }
 
         for entry in BRAND_KNOWLEDGE_BASE:
-            matched_keywords = [kw for kw in entry["keywords"] if kw in target_text]
+            matched_keywords = [kw for kw in entry.get("keywords", []) if kw in target_text]
+            matched_keywords.extend(kw for kw in entry.get("host_keywords", []) if kw in host)
+            matched_keywords.extend(kw for kw in entry.get("query_keywords", []) if kw in query_only)
+            matched_keywords = list(dict.fromkeys(matched_keywords))
             if matched_keywords:
                 return {
                     "is_impersonating": True,
@@ -439,6 +538,123 @@ class ServerInvestigator:
             "asn": "N/A"
         }
 
+    def query_domain_age(self, hostname: str) -> dict[str, Any]:
+        """Query domain registration age & registrar metadata via public RDAP (RFC 7482)."""
+        clean = (hostname or "").strip().strip("[]").rstrip(".").lower()
+        if not clean:
+            return {"status": "unavailable", "age_risk": "unknown", "validity_note": "Hostname kosong."}
+        try:
+            ipaddress.ip_address(clean)
+            return {
+                "status": "not_applicable",
+                "age_risk": "ip_literal",
+                "validity_note": "Alamat menggunakan IP langsung (tidak memiliki registrasi umur domain).",
+            }
+        except ValueError:
+            pass
+
+        reg_domain, is_shared_hosting = _extract_registrable_domain(clean)
+        if not reg_domain:
+            return {
+                "status": "not_applicable",
+                "age_risk": "unknown",
+                "validity_note": "Domain lokal/internal tidak memiliki catatan registrasi publik.",
+            }
+
+        headers = {
+            "Accept": "application/rdap+json, application/json",
+            "User-Agent": "PhishGuard-ForensicEngine/2.0",
+        }
+        try:
+            with httpx.Client(timeout=max(self.timeout_sec, 4.0), follow_redirects=True) as client:
+                resp = client.get(f"https://rdap.org/domain/{reg_domain}", headers=headers)
+                if resp.status_code != 200:
+                    return {
+                        "status": "unavailable",
+                        "registrable_domain": reg_domain,
+                        "is_shared_hosting": is_shared_hosting,
+                        "age_risk": "unknown",
+                        "validity_note": f"Data RDAP tidak tersedia untuk '{reg_domain}' (HTTP {resp.status_code}).",
+                    }
+                data = resp.json()
+        except Exception:
+            return {
+                "status": "unavailable",
+                "registrable_domain": reg_domain,
+                "is_shared_hosting": is_shared_hosting,
+                "age_risk": "unknown",
+                "validity_note": f"Lookup RDAP untuk '{reg_domain}' gagal atau timeout.",
+            }
+
+        events = {str(e.get("eventAction", "")).lower(): e.get("eventDate") for e in data.get("events", []) if isinstance(e, dict)}
+        reg_dt = _parse_iso_datetime(events.get("registration") or events.get("registered"))
+        exp_dt = _parse_iso_datetime(events.get("expiration"))
+
+        registrar = None
+        for ent in data.get("entities", []):
+            if not isinstance(ent, dict):
+                continue
+            roles = [str(r).lower() for r in (ent.get("roles") or [])]
+            if "registrar" in roles:
+                vcard = ent.get("vcardArray")
+                if isinstance(vcard, list) and len(vcard) > 1 and isinstance(vcard[1], list):
+                    for item in vcard[1]:
+                        if isinstance(item, list) and len(item) >= 4 and item[0] == "fn":
+                            registrar = str(item[3]).strip() or None
+                            break
+                if not registrar and ent.get("handle"):
+                    registrar = str(ent.get("handle")).strip() or None
+                if registrar:
+                    break
+
+        if reg_dt is None:
+            return {
+                "status": "unavailable",
+                "registrable_domain": reg_domain,
+                "is_shared_hosting": is_shared_hosting,
+                "registrar": registrar,
+                "age_risk": "unknown",
+                "validity_note": f"Tanggal registrasi domain '{reg_domain}' tidak dicantumkan di RDAP.",
+            }
+
+        age_days = max(0, (datetime.now(timezone.utc) - reg_dt).days)
+        age_label = _format_age_label(age_days)
+        created_str = reg_dt.strftime("%Y-%m-%d")
+        expires_str = exp_dt.strftime("%Y-%m-%d") if exp_dt else None
+
+        if is_shared_hosting:
+            age_risk = "shared_hosting"
+            validity_note = (
+                f"Subdomain menumpang pada platform {reg_domain} (umur induk {age_label}); "
+                "umur domain induk tidak membuktikan keamanan subdomain."
+            )
+        elif age_days < 30:
+            age_risk = "new_critical"
+            validity_note = f"Domain sangat baru ({age_label}, terdaftar {created_str}) — ciri kuat domain phishing/judol sekali pakai."
+        elif age_days < 180:
+            age_risk = "new_elevated"
+            validity_note = f"Domain relatif baru ({age_label}, terdaftar {created_str}) — perlu kewaspadaan ekstra."
+        elif age_days < 365:
+            age_risk = "moderate"
+            validity_note = f"Domain berusia {age_label} (terdaftar {created_str})."
+        else:
+            age_risk = "mature"
+            validity_note = f"Domain mapan berusia {age_label} (terdaftar {created_str}) — konsisten dengan situs jangka panjang."
+
+        return {
+            "status": "success",
+            "registrable_domain": reg_domain,
+            "is_shared_hosting": is_shared_hosting,
+            "created_at": created_str,
+            "expires_at": expires_str,
+            "age_days": age_days,
+            "age_label": age_label,
+            "registrar": registrar,
+            "age_risk": age_risk,
+            "validity_note": validity_note,
+            "source": "RDAP",
+        }
+
     def inspect_ssl(self, hostname: str, port: int = 443, is_private_ip: bool = False) -> dict[str, Any]:
         """Safely inspect TLS certificate via proxy-aware httpx stream, with direct socket fallback."""
         if not hostname:
@@ -512,24 +728,34 @@ class ServerInvestigator:
         dns_info = self.resolve_dns(dest_host)
         primary_ip = dns_info.get("primary_ip")
 
-        # 4. Geo-IP and Hosting ASN
-        geoip_info = self.query_geoip(primary_ip) if primary_ip else self.query_geoip("")
+        # 4, 5, 6. Run GeoIP, SSL Probe, and RDAP Domain Age concurrently
+        is_private_ip = bool(dns_info.get("is_private"))
 
-        # 5. Brand Impersonation Intelligence
+        def _probe_ssl():
+            if parsed_final.scheme == "https":
+                return self.inspect_ssl(dest_host, is_private_ip=is_private_ip)
+            return {
+                "has_ssl": False,
+                "cert_valid": False,
+                "probe_status": "http_plaintext",
+                "status": "Insecure Protocol (HTTP Polos Tanpa Enkripsi)",
+            }
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            fut_geo = pool.submit(self.query_geoip, primary_ip or "")
+            fut_ssl = pool.submit(_probe_ssl)
+            fut_age = pool.submit(self.query_domain_age, dest_host)
+            geoip_info = fut_geo.result()
+            ssl_info = fut_ssl.result()
+            domain_age_info = fut_age.result()
+
+        # Brand Impersonation Intelligence
         brand_info = self.identify_brand(final_destination)
         if not brand_info["is_impersonating"]:
             # Also check initial URL if redirected
             initial_brand = self.identify_brand(target_url)
             if initial_brand["is_impersonating"]:
                 brand_info = initial_brand
-
-        # 6. SSL Handshake Probe (if HTTPS)
-        ssl_info = self.inspect_ssl(dest_host, is_private_ip=bool(dns_info.get("is_private"))) if parsed_final.scheme == "https" else {
-            "has_ssl": False,
-            "cert_valid": False,
-            "probe_status": "http_plaintext",
-            "status": "Insecure Protocol (HTTP Polos Tanpa Enkripsi)"
-        }
 
         # 7. Forensic Threat Diagnosis
         init_host = (urllib.parse.urlsplit(target_url).hostname or "").lower().removeprefix("www.")
@@ -538,9 +764,22 @@ class ServerInvestigator:
             bool(redirect_trace.get("is_shortened_service")) or (init_host != final_host_base)
         )
 
+        from .feature_extraction import extract_advanced_heuristics
+        adv = extract_advanced_heuristics(final_destination)
+        is_gambling_threat = bool(adv.get("is_gambling_judol")) and not (
+            bool(brand_info.get("is_official")) and bool(adv.get("gambling_editorial_context"))
+        )
+
         threat_signals = []
         if brand_info["is_impersonating"]:
             threat_signals.append(f"Pencatutan Brand: Meniru {brand_info['brand']}")
+        if is_gambling_threat:
+            tokens_preview = ", ".join(adv.get("gambling_keywords_detected", [])[:4])
+            threat_signals.append(f"Indikasi Judi Online (Judol): Pola terlarang terdeteksi ({tokens_preview})")
+        if domain_age_info.get("age_risk") == "new_critical":
+            threat_signals.append(f"Domain Sangat Baru (<30 Hari): Terdaftar {domain_age_info.get('age_label')} lalu ({domain_age_info.get('created_at')})")
+        elif domain_age_info.get("age_risk") == "new_elevated":
+            threat_signals.append(f"Domain Relatif Baru (<6 Bulan): Terdaftar {domain_age_info.get('age_label')} lalu ({domain_age_info.get('created_at')})")
         if is_suspicious_redirect:
             threat_signals.append(f"Redirect Cloaking: Disamarkan melalui {redirect_trace.get('hop_count')} lompatan URL")
         if ssl_info.get("has_ssl") is False:
@@ -551,7 +790,7 @@ class ServerInvestigator:
             threat_signals.append(f"Infrastruktur Asing: Brand Indonesia di-hosting di server luar negeri ({geoip_info.get('country')})")
 
         threat_level = "LOW"
-        if len(threat_signals) >= 3 or brand_info["is_impersonating"]:
+        if len(threat_signals) >= 3 or brand_info["is_impersonating"] or is_gambling_threat:
             threat_level = "CRITICAL"
         elif len(threat_signals) >= 1 or is_suspicious_redirect:
             threat_level = "ELEVATED"
@@ -562,6 +801,7 @@ class ServerInvestigator:
             "destination_host": dest_host,
             "dns": dns_info,
             "geoip": geoip_info,
+            "domain_age": domain_age_info,
             "brand_intelligence": brand_info,
             "redirect_trace": redirect_trace,
             "ssl_intelligence": ssl_info,

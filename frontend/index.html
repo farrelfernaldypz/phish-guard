@@ -227,6 +227,9 @@
                   <button type="button" class="preset-chip chip-threat" data-url="http://dana-kaget-bansos-bri.xyz/login">
                     <span class="chip-dot"></span> Indo Threat <small>(Bansos/Dana)</small>
                   </button>
+                  <button type="button" class="preset-chip chip-threat" data-url="https://slotgacor88.com/">
+                    <span class="chip-dot"></span> Judol <small>(Slot/Gacor)</small>
+                  </button>
                   <button type="button" class="preset-chip chip-shortener" data-url="https://s.id/dana-bansos">
                     <span class="chip-dot"></span> s.id Shortener <small>(Unshorten)</small>
                   </button>
@@ -605,6 +608,16 @@
                     <div class="fcard-val" id="fcard-ssl-val">-</div>
                     <div class="fcard-sub" id="fcard-ssl-issuer">Penerbit: -</div>
                   </div>
+
+                  <!-- Card 5: Domain Age & Registration Validity (RDAP) -->
+                  <div class="fcard fcard-wide" id="fcard-age">
+                    <div class="fcard-head">
+                      <span class="fcard-icon">📅</span>
+                      <span class="fcard-label">Umur &amp; Validitas Domain (RDAP)</span>
+                    </div>
+                    <div class="fcard-val" id="fcard-age-val">-</div>
+                    <div class="fcard-sub" id="fcard-age-meta">Registrasi &amp; Registrar: -</div>
+                  </div>
                 </div>
 
                 <!-- Hop Redirect Flowchart (Breadcrumbs) -->
@@ -668,49 +681,49 @@
           <div class="bento-card kpi-card" id="kpi-accuracy">
             <span class="kpi-caption">BENCHMARK ACCURACY</span>
             <div class="kpi-val-row">
-              <span class="kpi-value" data-target="99.77">0.00%</span>
+              <span class="kpi-value" data-target="99.74">0.00%</span>
               <span class="kpi-badge-gold"><span class="kpi-badge-dot" aria-hidden="true"></span>Top Tier</span>
             </div>
             <div class="kpi-bar-track">
-              <div class="kpi-bar-fill" style="width: 99.77%"></div>
+              <div class="kpi-bar-fill" style="width: 99.74%"></div>
             </div>
-            <span class="kpi-footnote">Tested on 35,306 held-out PhiUSIIL URLs</span>
+            <span class="kpi-footnote" id="kpi-accuracy-note">Tested on 35,306 held-out PhiUSIIL URLs</span>
           </div>
 
           <div class="bento-card kpi-card" id="kpi-precision">
             <span class="kpi-caption">CLASSIFICATION PRECISION</span>
             <div class="kpi-val-row">
-              <span class="kpi-value" data-target="99.84">0.00%</span>
+              <span class="kpi-value" data-target="99.90">0.00%</span>
               <span class="kpi-badge-subtle"><span class="kpi-badge-dot" aria-hidden="true"></span>Low False Positives</span>
             </div>
             <div class="kpi-bar-track">
-              <div class="kpi-bar-fill" style="width: 99.84%"></div>
+              <div class="kpi-bar-fill" style="width: 99.90%"></div>
             </div>
-            <span class="kpi-footnote">24 false positives out of 20,228 safe URLs</span>
+            <span class="kpi-footnote" id="kpi-precision-note">15 false positives out of 20,228 safe URLs</span>
           </div>
 
           <div class="bento-card kpi-card" id="kpi-recall">
             <span class="kpi-caption">THREAT RECALL SENSITIVITY</span>
             <div class="kpi-val-row">
-              <span class="kpi-value" data-target="99.62">0.00%</span>
+              <span class="kpi-value" data-target="99.49">0.00%</span>
               <span class="kpi-badge-subtle"><span class="kpi-badge-dot" aria-hidden="true"></span>High Catch Rate</span>
             </div>
             <div class="kpi-bar-track">
-              <div class="kpi-bar-fill" style="width: 99.62%"></div>
+              <div class="kpi-bar-fill" style="width: 99.49%"></div>
             </div>
-            <span class="kpi-footnote">Identified 15,021 of 15,078 threats</span>
+            <span class="kpi-footnote" id="kpi-recall-note">Identified 15,001 of 15,078 threats</span>
           </div>
 
           <div class="bento-card kpi-card" id="kpi-f1">
             <span class="kpi-caption">HARMONIC F1-SCORE</span>
             <div class="kpi-val-row">
-              <span class="kpi-value" data-target="99.73">0.00%</span>
+              <span class="kpi-value" data-target="99.69">0.00%</span>
               <span class="kpi-badge-gold"><span class="kpi-badge-dot" aria-hidden="true"></span>Optimal Balance</span>
             </div>
             <div class="kpi-bar-track">
-              <div class="kpi-bar-fill" style="width: 99.73%"></div>
+              <div class="kpi-bar-fill" style="width: 99.69%"></div>
             </div>
-            <span class="kpi-footnote">ROC-AUC: 0.9993 • Decision boundary: 0.50</span>
+            <span class="kpi-footnote" id="kpi-f1-note">ROC-AUC: 0.9992 • Decision boundary: 0.50</span>
           </div>
 
           <!-- Model Transparency Card -->

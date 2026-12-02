@@ -74,3 +74,56 @@ def test_real_v2_artifact_inference_if_present():
     assert safe_res["prediction"] == 0
     phish_res = service.predict("https://dana-kaget-gratis-2026.xyz/", resolve_redirects=False)
     assert phish_res["prediction"] == 1
+
+
+def test_real_v2_gambling_judol_and_compromised_site_guardrails():
+    v2_path = Path(__file__).resolve().parents[1] / "artifacts/model/model_phishing_v2.pkl"
+    if not v2_path.is_file():
+        return
+    service = PredictionService(v2_path)
+
+    for judol_url in [
+        "https://slotgacor88.com/",
+        "https://slot88maxwin.net/",
+        "https://togelonline77.org/",
+        "https://zeusmaxwin88.id/",
+        "https://sbobet88indo.com/",
+        "https://mposlot777.com/",
+        "https://linkslotgacor.com/",
+        "https://hoki138.com/",
+        "https://bos88.com/",
+        "https://poker88.com/",
+        "https://bandar88.net/",
+        "https://rtp-live88.com/",
+        "https://slot-demo.id/",
+        "https://nexus88.id/",
+        "https://kampus.ac.id/slot-gacor/",
+    ]:
+        res = service.predict(judol_url, resolve_redirects=False)
+        assert res["prediction"] == 1, f"Judol missed: {judol_url} -> {res['model_score']}"
+        assert res["model_score"] >= 0.90
+        assert "illegal_gambling_judol" in res["relevant_indicators"]
+
+    # Journalism / government anti-gambling articles remain Legitimate
+    for safe_url in [
+        "https://www.detik.com/berita/d-12345/polisi-blokir-situs-slot-gacor",
+        "https://kominfo.go.id/siaran-pers/pemberantasan-judi-online",
+        "https://pmb.univ.ac.id/daftar-slot-ujian",
+        "https://docs.vuejs.org/guide/components/slots.html",
+    ]:
+        res = service.predict(safe_url, resolve_redirects=False)
+        assert res["prediction"] == 0, f"False positive on {safe_url}: {res}"
+
+    # Active real-world phishing patterns
+    for active_like in [
+        "https://auth.properties/E.DpC-cnIUlvOLKg?/microsoftonline/mailbox/upgrade",
+        "https://wallpaperartisan.co.id/wp-admin/office/index.html",
+        "https://www.roblox.com.am/games/132929771812494/UPD",
+        "https://ff.garena.skin/",
+        "http://viewsdocus.sbs/",
+        "http://metamaskcryptocards.com/",
+        "https://g3c7m2k.pics/h/oferta/k1cwrwfzv#jar7",
+        "https://www.brt-cdn.eu.cc/it/",
+    ]:
+        res = service.predict(active_like, resolve_redirects=False)
+        assert res["prediction"] == 1, f"Active phishing pattern missed: {active_like} -> {res}"

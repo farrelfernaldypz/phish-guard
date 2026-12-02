@@ -28,8 +28,11 @@ def format_telegram_alert(result: Dict[str, Any], investigator_report: Dict[str,
         reasons = []
         if trace.get("redirect_occurred"):
             reasons.append("• Menggunakan pemendek link untuk menyamarkan alamat berbahaya.")
-        if adv.get("is_suspicious_tld"):
-            reasons.append("• Menggunakan ekstensi domain berisiko tinggi (.xyz/.top/dsb).")
+        if adv.get("is_suspicious_tld") or adv.get("is_suspicious_hosting_suffix"):
+            reasons.append("• Menggunakan ekstensi domain atau subdomain gratis berisiko tinggi (.xyz/.top/.pics/.eu.cc/dsb).")
+        if adv.get("is_gambling_judol"):
+            gtokens = ", ".join(adv.get("gambling_keywords_detected", [])[:5])
+            reasons.append(f"• Terindikasi situs <b>Judi Online (Judol)</b> / konten terlarang (<i>{gtokens}</i>).")
         if adv.get("indonesian_threat_count", 0) > 0:
             tokens = ", ".join(adv.get("indonesian_keywords_detected", []))
             reasons.append(f"• Memuat kata kunci jebakan phishing Indonesia (<i>{tokens}</i>).")
@@ -82,8 +85,11 @@ def format_whatsapp_alert(result: Dict[str, Any], investigator_report: Dict[str,
         reasons = []
         if trace.get("redirect_occurred"):
             reasons.append("- Menggunakan pemendek link untuk menyembunyikan target asli.")
-        if adv.get("is_suspicious_tld"):
-            reasons.append("- Menggunakan domain berisiko tinggi (.xyz/.top/dsb).")
+        if adv.get("is_suspicious_tld") or adv.get("is_suspicious_hosting_suffix"):
+            reasons.append("- Menggunakan domain atau subdomain gratis berisiko tinggi (.xyz/.top/.pics/.eu.cc/dsb).")
+        if adv.get("is_gambling_judol"):
+            gtokens = ", ".join(adv.get("gambling_keywords_detected", [])[:5])
+            reasons.append(f"- Terindikasi situs Judi Online (Judol) / konten terlarang ({gtokens}).")
         if adv.get("indonesian_threat_count", 0) > 0:
             tokens = ", ".join(adv.get("indonesian_keywords_detected", []))
             reasons.append(f"- Memuat kata pancingan penipuan ({tokens}).")

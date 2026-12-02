@@ -1,5 +1,6 @@
 from __future__ import annotations
 from pathlib import Path
+import re
 from typing import Any
 import urllib.parse
 import warnings
@@ -243,6 +244,21 @@ class PredictionService:
         # 4. Check if domain is reputable or academic/government
         reputable = is_official_brand or is_reputable_domain(raw_host)
 
+        # Gambling / Judol guardrail (exempts verified editorial reporting on reputable news/gov portals)
+        raw_gambling = bool(advanced_heuristics.get("is_gambling_judol", False))
+        is_gambling_editorial = bool(advanced_heuristics.get("gambling_editorial_context", False))
+        is_gambling_threat = raw_gambling and not (reputable and is_gambling_editorial)
+        if not is_gambling_threat and raw_gambling:
+            advanced_heuristics["is_gambling_judol"] = False
+            advanced_heuristics["gambling_threat_count"] = 0
+
+        is_compromised_wp_path = bool(
+            re.search(
+                r"/wp-(?:admin|content|includes)/.*(?:office|login|signin|verify|webmail|roundcube|owa|auth|bank|paypal|invoice)",
+                (parsed.path or "").lower(),
+            )
+        )
+
         # 5. Detect explicit malicious threat signals
         has_phishing_threat = (
             feature_map.get("suspicious_words", 0) > 0 or
@@ -252,7 +268,10 @@ class PredictionService:
             feature_map.get("has_ip_address", 0) > 0 or
             feature_map.get("typosquat_similarity", 0) >= 0.80 or
             is_impersonating or
+            is_gambling_threat or
+            is_compromised_wp_path or
             advanced_heuristics.get("is_suspicious_tld", False) or
+            advanced_heuristics.get("is_suspicious_hosting_suffix", False) or
             advanced_heuristics.get("is_high_entropy_dga", False) or
             advanced_heuristics.get("homograph_analysis", {}).get("is_homograph", False)
         )
@@ -262,6 +281,9 @@ class PredictionService:
         if is_impersonating:
             # Domain is actively spoofing a known brand (e.g. bca-klik.com)
             score = 1.0000
+        elif is_gambling_threat:
+            # Online gambling (judol) domain or compromised path injection
+            score = max(0.92, raw_full_score)
         elif reputable:
             if has_phishing_threat:
                 # Reputable site with suspicious tokens (e.g. github.com/user/login-form)
@@ -293,6 +315,10 @@ class PredictionService:
         relevant = []
         if is_impersonating:
             relevant.append("brand_impersonation_spoofing")
+        if is_gambling_threat:
+            relevant.append("illegal_gambling_judol")
+        if is_compromised_wp_path:
+            relevant.append("compromised_cms_phishing_path")
         if feature_map.get("typosquat_similarity", 0) >= 0.75 and not is_official_brand:
             relevant.append("typosquatting_brand_similarity")
         if feature_map.get("has_ip") or feature_map.get("has_ip_address"):
@@ -311,6 +337,8 @@ class PredictionService:
             relevant.append("homograph_obfuscation")
         if advanced_heuristics.get("is_suspicious_tld"):
             relevant.append("suspicious_tld")
+        if advanced_heuristics.get("is_suspicious_hosting_suffix"):
+            relevant.append("suspicious_hosting_suffix")
         if advanced_heuristics.get("indonesian_threat_count", 0) > 0:
             relevant.append("indonesian_phishing_tokens")
         if trace.get("redirect_occurred"):

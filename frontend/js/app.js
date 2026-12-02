@@ -318,6 +318,8 @@
     fcardAsnVal: document.querySelector("#fcard-asn-val"),
     fcardSslVal: document.querySelector("#fcard-ssl-val"),
     fcardSslIssuer: document.querySelector("#fcard-ssl-issuer"),
+    fcardAgeVal: document.querySelector("#fcard-age-val"),
+    fcardAgeMeta: document.querySelector("#fcard-age-meta"),
     redirectChainVisualizer: document.querySelector("#redirect-chain-visualizer"),
     chainHopCountLabel: document.querySelector("#chain-hop-count-label"),
     chainStepsContainer: document.querySelector("#chain-steps-container"),
@@ -451,7 +453,7 @@
           DOM.specFeatureDimensions.textContent = `${info.feature_names.length} Dimensions`;
         }
         if (DOM.specTreesCount && info.metadata) {
-          if (info.metadata.version === "2.0-data-centric") {
+          if (String(info.metadata.version || "").startsWith("2.")) {
             DOM.specTreesCount.textContent = "LightGBM + TF-IDF";
           } else if (info.metadata.n_estimators) {
             DOM.specTreesCount.textContent = `${info.metadata.n_estimators} Trees`;
@@ -482,20 +484,26 @@
     // Default empirical metrics (PhishGuard v2: LightGBM + TF-IDF + Data-Centric AI)
     const defaultMetrics = {
       test_metrics: {
-        accuracy: 0.9977,
-        precision: 0.9984,
-        recall: 0.9962,
-        f1_score: 0.9973,
-        latency_p50_ms: 22.0
+        accuracy: 0.9974,
+        precision: 0.999,
+        recall: 0.9949,
+        f1_score: 0.9969,
+        roc_auc: 0.9992,
+        latency_p50_ms: 21.3
+      },
+      confusion_matrix: {
+        true_negatives: 20213,
+        false_positives: 15,
+        false_negatives: 77,
+        true_positives: 15001
       },
       feature_importance: [
-        { feature: "has_https", importance: 0.2172 },
-        { feature: "tfidf_char_prob", importance: 0.1943 },
-        { feature: "path_length", importance: 0.0673 },
-        { feature: "count_slash", importance: 0.0129 },
-        { feature: "count_dot", importance: 0.0119 },
-        { feature: "url_length", importance: 0.0021 },
-        { feature: "shannon_entropy", importance: 0.0013 }
+        { feature: "tfidf_char_prob", importance: 0.2479 },
+        { feature: "has_https", importance: 0.2187 },
+        { feature: "path_length", importance: 0.0182 },
+        { feature: "count_dot", importance: 0.0018 },
+        { feature: "count_digits", importance: 0.0016 },
+        { feature: "count_subdomains", importance: 0.0008 }
       ]
     };
     renderTelemetryData(defaultMetrics);
@@ -522,8 +530,26 @@
         if (barEl) barEl.style.width = `${pctVal.toFixed(2)}%`;
       }
 
+      const cm = metrics.confusion_matrix;
+      if (cm) {
+        const totalSafe = (cm.true_negatives || 0) + (cm.false_positives || 0);
+        const totalPhish = (cm.true_positives || 0) + (cm.false_negatives || 0);
+        const totalTest = totalSafe + totalPhish;
+        const accNote = document.querySelector("#kpi-accuracy-note");
+        const precNote = document.querySelector("#kpi-precision-note");
+        const recNote = document.querySelector("#kpi-recall-note");
+        if (accNote && totalTest > 0) accNote.textContent = `Tested on ${totalTest.toLocaleString()} held-out PhiUSIIL URLs`;
+        if (precNote && totalSafe > 0) precNote.textContent = `${cm.false_positives} false positives out of ${totalSafe.toLocaleString()} safe URLs`;
+        if (recNote && totalPhish > 0) recNote.textContent = `Identified ${(cm.true_positives || 0).toLocaleString()} of ${totalPhish.toLocaleString()} threats`;
+      }
+      const f1Note = document.querySelector("#kpi-f1-note");
+      if (f1Note && testMetrics.roc_auc != null) {
+        const boundary = Number(metrics.model?.threshold ?? 0.5).toFixed(2);
+        f1Note.textContent = `ROC-AUC: ${Number(testMetrics.roc_auc).toFixed(4)} • Decision boundary: ${boundary}`;
+      }
+
       if (DOM.specLatencyP50) {
-        DOM.specLatencyP50.textContent = `${testMetrics.latency_p50_ms ?? 22.0} ms`;
+        DOM.specLatencyP50.textContent = `${testMetrics.latency_p50_ms ?? 21.3} ms`;
       }
     }
 
@@ -921,11 +947,17 @@
     if (isPhishing) {
       if (DOM.ufVerdictIcon) DOM.ufVerdictIcon.textContent = "⚠️";
       if (DOM.ufBadgePill) DOM.ufBadgePill.textContent = `STATUS: BERBAHAYA (SKOR ANCAMAN: ${scorePct}%)`;
-      if (DOM.ufVerdictHeadline) DOM.ufVerdictHeadline.textContent = "BAHAYA: Tautan Ini Terindikasi Sebagai Link Penipuan / Phishing!";
-      
+      if (DOM.ufVerdictHeadline) {
+        DOM.ufVerdictHeadline.textContent = adv.is_gambling_judol
+          ? "BAHAYA: Tautan Ini Terindikasi Situs Judi Online (Judol) / Berisiko Penipuan!"
+          : "BAHAYA: Tautan Ini Terindikasi Sebagai Link Penipuan / Phishing!";
+      }
+
       let summaryText = "Jangan buka tautan ini! Sistem mendeteksi indikasi kuat upaya penipuan online yang dirancang untuk memperdaya korban.";
       if (brand.is_impersonating) {
         summaryText = `Peringatan Kritis! Link ini mencatut nama institusi resmi (${brand.brand}), namun diarahkan ke situs palsu untuk mencuri data rahasia perbankan atau akun Anda.`;
+      } else if (adv.is_gambling_judol) {
+        summaryText = "Jangan buka tautan ini! Sistem mendeteksi pola domain atau kata kunci Judi Online (Judol) ilegal yang berisiko penipuan finansial, malware, dan pencurian data.";
       } else if (trace.redirect_occurred) {
         summaryText = `Link ini menggunakan teknik pengalihan (redirect) untuk menyamarkan situs tujuan aslinya. Jangan lanjutkan membuka halaman ini.`;
       }
@@ -983,8 +1015,12 @@
         if (trace.redirect_occurred) {
           reasons.push(`🔀 <strong>Penyamaran URL (Redirect):</strong> Menggunakan pemendek tautan untuk mengelabui korban dan menyembunyikan alamat website asli.`);
         }
-        if (features.is_suspicious_tld === 1 || adv.is_suspicious_tld) {
-          reasons.push("🌐 <strong>Domain Berisiko Tinggi (.xyz/.top):</strong> Menggunakan ekstensi domain murah yang sering digunakan sindikat penipuan sekali pakai.");
+        if (features.is_suspicious_tld === 1 || adv.is_suspicious_tld || adv.is_suspicious_hosting_suffix) {
+          reasons.push("🌐 <strong>Domain / Subdomain Berisiko Tinggi:</strong> Menggunakan ekstensi domain atau layanan subdomain gratis berisiko tinggi (seperti .xyz/.top/.pics/.eu.cc) yang sering dipakai kampanye phishing sekali pakai.");
+        }
+        if (adv.is_gambling_judol) {
+          const gTokens = (adv.gambling_keywords_detected || []).slice(0, 5).map(escapeHtml).join(", ");
+          reasons.push(`🎰 <strong>Indikasi Situs Judi Online (Judol):</strong> Tautan memuat pola domain atau kata kunci perjudian online ilegal${gTokens ? ` (<em>${gTokens}</em>)` : ""} yang rawan penipuan dan malware.`);
         }
         if ((features.indonesian_keywords && features.indonesian_keywords > 0) || adv.indonesian_threat_count > 0) {
           reasons.push("🇮🇩 <strong>Pancingan Kata Kunci Indonesia:</strong> URL memuat kata jebakan sosial seperti 'bansos', 'dana', 'undian', atau 'verifikasi'.");
@@ -1107,6 +1143,13 @@
 
   async function runDeepServerProbe(targetUrl) {
     if (!targetUrl) return;
+    if (!STATE.isServerOnline) {
+      if (DOM.fcardIpVal) DOM.fcardIpVal.textContent = "Offline (Demo Mode)";
+      if (DOM.fcardAgeVal) DOM.fcardAgeVal.textContent = "Tidak Tersedia (Demo Mode)";
+      if (DOM.fcardAgeMeta) DOM.fcardAgeMeta.textContent = "Jalankan backend FastAPI untuk probe RDAP & OSINT langsung.";
+      return;
+    }
+
     if (DOM.btnRunDeepProbe) DOM.btnRunDeepProbe.disabled = true;
     if (DOM.probeSpinner) DOM.probeSpinner.hidden = false;
     if (DOM.probeBtnText) DOM.probeBtnText.textContent = "Probing Infrastructure…";
@@ -1115,6 +1158,11 @@
     if (DOM.fcardGeoVal) DOM.fcardGeoVal.textContent = "Querying GeoIP…";
     if (DOM.fcardIspVal) DOM.fcardIspVal.textContent = "Checking ASN…";
     if (DOM.fcardSslVal) DOM.fcardSslVal.textContent = "Probing TLS Handshake…";
+    if (DOM.fcardAgeVal) {
+      DOM.fcardAgeVal.textContent = "Checking RDAP…";
+      DOM.fcardAgeVal.style.color = "var(--text-primary)";
+    }
+    if (DOM.fcardAgeMeta) DOM.fcardAgeMeta.textContent = "Memeriksa tanggal registrasi & umur domain…";
 
     try {
       const response = await fetch("/api/investigate", {
@@ -1126,15 +1174,69 @@
         throw new Error(`Probe failed with status ${response.status}`);
       }
       const data = await response.json();
-      renderDeepForensics(data);
+      const activeTarget = STATE.lastDossier?.resolved_url || STATE.lastDossier?.url;
+      if (!activeTarget || activeTarget === targetUrl) {
+        renderDeepForensics(data);
+        updateOverviewDomainAge(data.domain_age);
+      }
     } catch (err) {
       if (DOM.fcardIpVal) DOM.fcardIpVal.textContent = "Probe Failed";
       if (DOM.fcardRdnsVal) DOM.fcardRdnsVal.textContent = err.message || "Network Timeout";
+      if (DOM.fcardAgeVal) DOM.fcardAgeVal.textContent = "RDAP Probe Gagal";
     } finally {
       if (DOM.btnRunDeepProbe) DOM.btnRunDeepProbe.disabled = false;
       if (DOM.probeSpinner) DOM.probeSpinner.hidden = true;
       if (DOM.probeBtnText) DOM.probeBtnText.textContent = "🔍 Re-Probe Server";
     }
+  }
+
+  function updateOverviewDomainAge(domainAge) {
+    if (!DOM.ufReasonsList || !domainAge) return;
+    const prev = DOM.ufReasonsList.querySelector('[data-role="domain-age"]');
+    if (prev) prev.remove();
+
+    const risk = domainAge.age_risk || "unknown";
+    let icon = "📅";
+    let modeClass = "reason-safe";
+    let htmlText = "";
+
+    if (domainAge.status === "success") {
+      const regMeta = `Terdaftar ${escapeHtml(domainAge.created_at)}${domainAge.registrar ? ` • ${escapeHtml(domainAge.registrar)}` : ""}`;
+      if (risk === "new_critical") {
+        icon = "🚨";
+        modeClass = "reason-threat";
+        htmlText = `<strong>Bukti Umur Domain (RDAP): ${escapeHtml(domainAge.age_label)}</strong> (${regMeta}) — Domain sangat baru (&lt;30 hari), indikasi kuat kampanye phishing/judol sekali pakai.`;
+      } else if (risk === "new_elevated") {
+        icon = "⏳";
+        modeClass = "reason-warn";
+        htmlText = `<strong>Bukti Umur Domain (RDAP): ${escapeHtml(domainAge.age_label)}</strong> (${regMeta}) — Domain masih relatif baru (&lt;6 bulan), harap verifikasi keaslian situs.`;
+      } else if (risk === "shared_hosting") {
+        icon = "☁️";
+        modeClass = "reason-warn";
+        htmlText = `<strong>Platform Hosting Bersama (RDAP):</strong> Subdomain menumpang pada <em>${escapeHtml(domainAge.registrable_domain)}</em> (${escapeHtml(domainAge.age_label)}, ${regMeta}). Umur domain induk tidak menjamin keamanan subdomain.`;
+      } else {
+        icon = "📅";
+        modeClass = "reason-safe";
+        htmlText = `<strong>Bukti Umur Domain (RDAP): ${escapeHtml(domainAge.age_label)}</strong> (${regMeta}) — ${escapeHtml(domainAge.validity_note || "Domain telah aktif jangka panjang.")}`;
+      }
+    } else if (domainAge.status === "not_applicable") {
+      icon = "ℹ️";
+      modeClass = risk === "ip_literal" ? "reason-threat" : "reason-safe";
+      htmlText = `<strong>Validitas Domain (RDAP):</strong> ${escapeHtml(domainAge.validity_note || "Tidak berlaku untuk alamat IP/lokal.")}`;
+    } else {
+      icon = "ℹ️";
+      modeClass = "reason-warn";
+      htmlText = `<strong>Validitas Domain (RDAP):</strong> ${escapeHtml(domainAge.validity_note || "Data registrasi RDAP tidak tersedia untuk ekstensi domain ini.")}`;
+    }
+
+    const li = document.createElement("li");
+    li.className = `uf-reason-item ${modeClass}`;
+    li.dataset.role = "domain-age";
+    li.innerHTML = `
+      <div class="uf-reason-icon-badge">${icon}</div>
+      <div class="uf-reason-text-body">${htmlText}</div>
+    `;
+    DOM.ufReasonsList.appendChild(li);
   }
 
   function updateBrandAlertBanner(brand) {
@@ -1216,6 +1318,46 @@
       DOM.fcardSslIssuer.textContent = ssl.issuer_org ? `Penerbit: ${ssl.issuer_org}` : (ssl.status || "-");
     }
 
+    // 5b. Domain Age & Registration Validity (RDAP)
+    const dage = info.domain_age || {};
+    if (DOM.fcardAgeVal) {
+      if (dage.status === "success") {
+        const suffix = dage.age_risk === "new_critical"
+          ? " (Sangat Baru!)"
+          : dage.age_risk === "new_elevated"
+            ? " (Relatif Baru)"
+            : dage.age_risk === "shared_hosting"
+              ? ` (Induk: ${dage.registrable_domain})`
+              : dage.age_risk === "moderate"
+                ? " (Usia Menengah)"
+                : " (Domain Mapan)";
+        DOM.fcardAgeVal.textContent = `${dage.age_label}${suffix}`;
+        if (dage.age_risk === "new_critical" || dage.age_risk === "new_elevated") {
+          DOM.fcardAgeVal.style.color = "var(--color-threat)";
+        } else if (dage.age_risk === "mature") {
+          DOM.fcardAgeVal.style.color = "var(--color-safe)";
+        } else {
+          DOM.fcardAgeVal.style.color = "var(--text-primary)";
+        }
+      } else if (dage.status === "not_applicable") {
+        DOM.fcardAgeVal.textContent = dage.age_risk === "ip_literal" ? "Host IP Langsung" : "Tidak Berlaku";
+        DOM.fcardAgeVal.style.color = dage.age_risk === "ip_literal" ? "var(--color-threat)" : "var(--text-secondary)";
+      } else {
+        DOM.fcardAgeVal.textContent = "RDAP Tidak Tersedia";
+        DOM.fcardAgeVal.style.color = "var(--text-secondary)";
+      }
+    }
+    if (DOM.fcardAgeMeta) {
+      if (dage.status === "success") {
+        const bits = [`Terdaftar: ${dage.created_at}`];
+        if (dage.expires_at) bits.push(`Kedaluwarsa: ${dage.expires_at}`);
+        if (dage.registrar) bits.push(`Registrar: ${dage.registrar}`);
+        DOM.fcardAgeMeta.textContent = `${bits.join(" • ")} — ${dage.validity_note || ""}`;
+      } else {
+        DOM.fcardAgeMeta.textContent = dage.validity_note || "Data registrasi domain tidak ditemukan.";
+      }
+    }
+
     // 6. Redirect Flowchart (Breadcrumbs)
     const trace = info.redirect_trace || {};
     if (trace && trace.redirect_occurred && trace.redirect_chain && trace.redirect_chain.length > 1) {
@@ -1277,20 +1419,28 @@
     DOM.advHomographVal.textContent = homograph.is_homograph ? "Punycode / Homograph Threat" : "ASCII Standard";
     DOM.advHomographPill.classList.toggle("anomalous", !!homograph.is_homograph);
 
-    // Indonesian threat lexicon
+    // Indonesian threat lexicon & gambling/judol signals
     const indoCount = adv.indonesian_threat_count ?? 0;
-    if (indoCount > 0) {
-      DOM.advIndoVal.textContent = `${indoCount} Pola Lokal (${(adv.indonesian_keywords_detected || []).join(", ")})`;
+    const gamblingCount = adv.is_gambling_judol ? (adv.gambling_threat_count ?? (adv.gambling_keywords_detected || []).length) : 0;
+    const totalLocalHits = indoCount + gamblingCount;
+    if (totalLocalHits > 0) {
+      const combinedTokens = [
+        ...(adv.indonesian_keywords_detected || []),
+        ...(adv.is_gambling_judol ? (adv.gambling_keywords_detected || []) : [])
+      ].slice(0, 5);
+      DOM.advIndoVal.textContent = `${totalLocalHits} Pola Lokal (${combinedTokens.join(", ")})`;
       DOM.advIndoPill.classList.add("anomalous");
     } else {
       DOM.advIndoVal.textContent = "0 Kata Kunci Lokal";
       DOM.advIndoPill.classList.remove("anomalous");
     }
 
-    // Suspicious TLD
+    // Suspicious TLD & disposable hosting suffix
     const tld = adv.top_level_domain || "com";
-    if (adv.is_suspicious_tld) {
-      DOM.advTldVal.textContent = `.${tld} (High Abuse TLD)`;
+    if (adv.is_suspicious_tld || adv.is_suspicious_hosting_suffix) {
+      DOM.advTldVal.textContent = adv.is_suspicious_hosting_suffix
+        ? `.${tld} (High Abuse Suffix)`
+        : `.${tld} (High Abuse TLD)`;
       DOM.advTldPill.classList.add("anomalous");
     } else {
       DOM.advTldVal.textContent = `.${tld} (Standard TLD)`;
@@ -1704,15 +1854,68 @@
     }
     const isHighEntropy = hostEntropy > 3.85;
 
-    // TLD & Homograph
+    // TLD, Hosting Suffix & Homograph
     const tld = host.split(".").pop().toLowerCase();
-    const SUSPICIOUS_TLDS = ["xyz", "top", "tk", "ml", "ga", "cf", "gq", "click", "buzz", "live"];
+    const SUSPICIOUS_TLDS = ["xyz", "top", "tk", "ml", "ga", "cf", "gq", "click", "buzz", "live", "sbs", "homes", "skin", "bond", "cyou", "quest", "bet", "casino", "pics", "lol", "autos", "ink"];
+    const SUSPICIOUS_HOSTING_SUFFIXES = ["eu.cc", "us.kg", "edu.kg", "dpdns.org", "ddns.net", "duckdns.org", "gt.tc"];
     const isSuspiciousTld = SUSPICIOUS_TLDS.includes(tld);
+    const lowerHost = host.toLowerCase();
+    const isSuspiciousHostingSuffix = SUSPICIOUS_HOSTING_SUFFIXES.some(s => lowerHost === s || lowerHost.endsWith("." + s));
     const hasPunycode = host.includes("xn--");
 
-    // Indonesian Threat Lexicon
+    // Indonesian Threat Lexicon & Gambling (Judol) Fallback Guardrail
     const INDO_KEYWORDS = ["undian", "bansos", "prakerja", "dana", "dana-kaget", "pulsa", "kejutan", "hadiah", "bca", "bri", "bni", "mandiri", "gopay", "shopee", "linkaja", "kuota", "subsidi", "blt", "kominfo", "ojk"];
     const matchedIndo = INDO_KEYWORDS.filter(kw => lowerUrl.includes(kw));
+
+    const GAMBLING_COMPOUNDS = ["judol", "judionline", "judi-online", "slotgacor", "slot-gacor", "gacorslot", "slotonline", "slot-online", "slot88", "slot777", "slot138", "slot303", "mposlot", "hokislot", "dewaslot", "rajaslot", "agenslot", "situsslot", "situs-slot", "linkslot", "link-slot", "rtpslot", "rtp-slot", "maxwin", "kakekzeus", "zeus88", "olympus88", "mahjongways", "pragmaticplay", "pgsoft", "spadegaming", "joker123", "idnpoker", "dominoqq", "pkvgames", "sbobet", "pay4d", "togelonline", "togel-online", "bandartogel", "bandar-togel", "mpo777", "hoki88", "hoki138", "cuan88", "raja88", "dewa88", "toto88", "toto4d", "bet88", "gacor88", "olxtoto"];
+    const GAMBLING_STRONG = new Set(["judol", "judi", "gacor", "maxwin", "togel", "sbobet", "casino", "mixparlay", "taruhan", "dominoqq", "idnpoker", "pgsoft", "spadegaming", "rtpslot", "jackpot"]);
+    const GAMBLING_CONTEXT = new Set(["slot", "poker", "parlay", "toto", "zeus", "olympus", "mahjong", "scatter", "rtp", "mpo", "hoki", "cuan", "bandar", "depo", "withdraw", "wd", "jp", "4d", "88", "138", "303", "777", "888", "bonus", "alternatif", "resmi", "vip", "indo", "bocoran", "pragmatic", "habanero", "kasino", "demo", "live"]);
+    const GAMBLING_CORE = new Set(["slot", "poker", "parlay", "toto", "zeus", "olympus", "mahjong", "scatter", "rtp", "mpo", "bandar", "jp", "4d"]);
+
+    const hostParts = host.toLowerCase().split(".").filter(Boolean);
+    const hostBody = hostParts.length > 1 ? hostParts.slice(0, -1).join(".") : host.toLowerCase();
+    const pathQuery = `${parsed.pathname || ""}${parsed.search || ""}`.toLowerCase();
+    const hostTokens = hostBody.split(/[^a-z0-9]+/).filter(Boolean);
+    const pathTokens = pathQuery.split(/[^a-z0-9]+/).filter(Boolean);
+    const allTokens = new Set([...hostTokens, ...pathTokens]);
+
+    const gamblingHits = [];
+    let gamblingInHost = false;
+    for (const cmp of GAMBLING_COMPOUNDS) {
+      if (`${host.toLowerCase()}${pathQuery}`.includes(cmp)) {
+        gamblingHits.push(cmp);
+        if (hostBody.includes(cmp)) gamblingInHost = true;
+      }
+    }
+    const hostSubRe = /(?:judol|judi(?!c|th)|gacor|maxwin|togel|sbobet|casino|mixparlay|taruhan|pragmaticplay|pgsoft|spadegaming|dominoqq|idnpoker|pay4d|rtpslot)/;
+    const slotPatRe = /(?:^slot\d+|\d+slot$|(?:situs|link|agen|daftar|login|raja|dewa|hoki|cuan|indo|mpo|vip|pro|mega|bos|gacor|maxwin|zeus|rtp|demo|apk)slot|slot(?:gacor|maxwin|online|indo|vip|resmi|ku|mu|nya|pro|king|mania|terpercaya|demo|apk|\d+))/;
+    const luckyNumRe = /^(?:hoki|cuan|raja|dewa|sultan|naga|garuda|zeus|olympus|mpo|toto|slot|gacor|judi|togel|bet|macau|mahjong|scatter|jackpot|hokky|jp|indo|bos|king|bola|poker|pkv|agen|bandar|nexus|live)[a-z]{0,12}(?:88|77|99|138|168|188|288|303|365|388|500|777|888|999|4d)$/;
+    for (const tok of hostTokens) {
+      if (GAMBLING_STRONG.has(tok) || hostSubRe.test(tok) || slotPatRe.test(tok) || luckyNumRe.test(tok)) {
+        gamblingHits.push(tok);
+        gamblingInHost = true;
+      }
+    }
+    for (const tok of pathTokens) {
+      if (GAMBLING_STRONG.has(tok) || hostSubRe.test(tok) || slotPatRe.test(tok) || luckyNumRe.test(tok)) {
+        gamblingHits.push(tok);
+      }
+    }
+    const ctxHits = [...new Set([...hostTokens, ...pathTokens].filter(t => GAMBLING_CONTEXT.has(t)))];
+    if (ctxHits.length >= 2 && ctxHits.some(t => GAMBLING_CORE.has(t))) {
+      gamblingHits.push(...ctxHits);
+      if (hostTokens.some(t => GAMBLING_CORE.has(t))) gamblingInHost = true;
+    }
+    if (["bet", "casino", "poker"].includes(tld)) {
+      gamblingHits.push(`.${tld}`);
+      gamblingInHost = true;
+    }
+    const uniqueGambling = [...new Set(gamblingHits)];
+    const isEditorialPath = /\/(?:berita|news|read|artikel|article|siaran-pers|press|publikasi|penelitian|journal|kajian|edukasi|hukum|wiki)\//.test(pathQuery)
+      || ["pemberantasan", "berantas", "bahaya", "dampak", "pencegahan", "cegah", "blokir", "pemblokiran", "satgas", "polisi", "polri", "kominfo", "komdigi", "ppatk", "pidana", "kecanduan", "korban", "edukasi", "penelitian", "skripsi", "tesis"].some(w => allTokens.has(w));
+    const isReputableHost = host.endsWith(".ac.id") || host.endsWith(".go.id") || host.endsWith(".edu") || host.endsWith(".gov")
+      || ["detik.com", "kompas.com", "tempo.co", "liputan6.com", "cnbcindonesia.com", "cnnindonesia.com", "wikipedia.org", "google.com", "github.com"].some(d => host === d || host.endsWith("." + d));
+    const isGamblingJudol = uniqueGambling.length > 0 && !(isReputableHost && isEditorialPath && !gamblingInHost);
 
     const advHeuristics = {
       shannon_entropy_host: hostEntropy,
@@ -1723,8 +1926,12 @@
       },
       top_level_domain: tld,
       is_suspicious_tld: isSuspiciousTld,
+      is_suspicious_hosting_suffix: isSuspiciousHostingSuffix,
       indonesian_keywords_detected: matchedIndo,
       indonesian_threat_count: matchedIndo.length,
+      is_gambling_judol: isGamblingJudol,
+      gambling_keywords_detected: uniqueGambling.slice(0, 12),
+      gambling_threat_count: uniqueGambling.length,
       entropy_verdict: isHighEntropy ? "High Randomness (DGA-like)" : "Normal Distribution"
     };
 
@@ -1762,6 +1969,11 @@
     let finalScore = score;
     if (isOfficial) {
       finalScore = 0.01;
+    } else if (isGamblingJudol) {
+      finalScore = Math.max(0.94, finalScore);
+      relevant.push("illegal_gambling_judol");
+    } else if (isSuspiciousTld || isSuspiciousHostingSuffix || matchedIndo.length > 0) {
+      finalScore = Math.max(0.85, finalScore);
     }
     const finalIsPhishing = finalScore >= threshold && !isOfficial;
 

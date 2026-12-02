@@ -66,10 +66,53 @@ def test_safe_unshortener_service():
     unshortener = SafeUnshortener()
     assert unshortener.is_known_shortener("https://s.id/bansos") is True
     assert unshortener.is_known_shortener("https://bit.ly/promo") is True
+    assert unshortener.is_known_shortener("https://tr.ee/Ngs91K") is True
     assert unshortener.is_known_shortener("https://github.com") is False
     res = unshortener.resolve("https://example.com/normal-path")
     assert res["resolved_url"] == "https://example.com/normal-path"
     assert res["is_shortened_service"] is False
+
+
+def test_safe_unshortener_head_405_falls_back_to_streamed_get(monkeypatch):
+    from backend.app.services import unshortener as unshortener_mod
+    from backend.app.services.unshortener import SafeUnshortener
+
+    class FakeResp:
+        def __init__(self, status_code, location=None):
+            self.status_code = status_code
+            self.headers = {"Location": location} if location else {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def head(self, url, headers=None):
+            return FakeResp(405)
+
+        def stream(self, method, url, headers=None):
+            assert method == "GET"
+            if url == "https://tr.ee/Ngs91K":
+                return FakeResp(302, "https://5af9442ae9.nxcli.io/paygor/auth/log.php")
+            return FakeResp(200)
+
+    monkeypatch.setattr(unshortener_mod.httpx, "Client", FakeClient)
+    res = SafeUnshortener().resolve("https://tr.ee/Ngs91K")
+    assert res["is_shortened_service"] is True
+    assert res["redirect_occurred"] is True
+    assert res["hop_count"] == 1
+    assert res["resolved_url"] == "https://5af9442ae9.nxcli.io/paygor/auth/log.php"
 
 
 def test_v2_fuzzy_typosquat_and_strip_scheme():
@@ -89,5 +132,38 @@ def test_v2_fuzzy_typosquat_and_strip_scheme():
     acad_feats = extract_v2_tabular_features("http://portal.unsil.ac.id/akademik?id=12")
     assert acad_feats["is_official_tld"] == 1
     assert acad_feats["query_length"] == len("id=12")
+
+
+def test_gambling_judol_heuristics_and_false_positive_guards():
+    from backend.app.services.feature_extraction import extract_advanced_heuristics
+
+    for judol_url in [
+        "https://slotgacor88.com/",
+        "https://slot88maxwin.net/",
+        "https://togelonline77.org/",
+        "https://zeusmaxwin88.id/",
+        "https://mposlot777.com/",
+        "https://sbobet88indo.com/",
+        "https://hoki138.com/",
+        "https://cuan88.vip/",
+        "https://kampus.ac.id/slot-gacor/",
+    ]:
+        adv = extract_advanced_heuristics(judol_url)
+        assert adv["is_gambling_judol"] is True, f"Expected judol detection for {judol_url}"
+
+    for safe_url in [
+        "https://docs.vuejs.org/guide/components/slots.html",
+        "https://bandarlampungkota.go.id/layanan",
+        "https://judith-portfolio.com/",
+        "https://prejudice-study.org/notes",
+        "https://pragmatic-programmer.com/books",
+        "https://pmb.univ.ac.id/daftar-slot-ujian",
+        "https://allrecipes.com/recipe/habanero-salsa",
+    ]:
+        adv = extract_advanced_heuristics(safe_url)
+        assert adv["is_gambling_judol"] is False, f"False positive judol detection for {safe_url}"
+
+    editorial = extract_advanced_heuristics("https://www.detik.com/berita/d-12345/polisi-blokir-situs-slot-gacor")
+    assert editorial["gambling_editorial_context"] is True
 
 

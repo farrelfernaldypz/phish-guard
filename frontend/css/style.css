@@ -2618,6 +2618,10 @@ main {
   transition: all 0.3s ease;
 }
 
+.brand-alert-banner[hidden] {
+  display: none !important;
+}
+
 .brand-alert-banner.alert-threat {
   background: linear-gradient(135deg, rgba(239, 68, 68, 0.09) 0%, rgba(220, 38, 38, 0.03) 100%);
   border: 1px solid rgba(239, 68, 68, 0.35);
@@ -2720,6 +2724,10 @@ main {
   border-color: var(--border-glass);
   transform: translateY(-2px);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.05);
+}
+
+.fcard-wide {
+  grid-column: 1 / -1;
 }
 
 .fcard-head {
@@ -3123,6 +3131,11 @@ main {
 .reason-threat .uf-reason-icon-badge {
   background: rgba(239, 68, 68, 0.12);
   border: 1px solid rgba(239, 68, 68, 0.25);
+}
+
+.reason-warn .uf-reason-icon-badge {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.32);
 }
 
 .uf-reason-text-body {
